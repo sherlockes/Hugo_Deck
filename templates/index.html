@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, interactive-widget=resizes-content">
     <title>Hugo Control Center</title>
     <!-- SVG Favicon with three emerald cubes matching the logo -->
     <link class="favicon" rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%2334d399'><g transform='translate(0,-2)'><path d='M6 6L2 8v4.5l4 2 4-2V8L6 6zm0 1l3.1 1.5L6 10 2.9 8.5 6 7zm-3.1 2.2l2.6 1.3v2.3l-2.6-1.3V9.2zm5.7 0l-2.6 1.3v2.3l2.6-1.3V9.2z'/><path d='M18 6l-4 2v4.5l4 2 4-2V8l-4-2zm0 1l3.1 1.5-3.1 1.5-3.1-1.5 3.1-1.5zm-3.1 2.2l2.6 1.3v2.3l-2.6-1.3V9.2zm5.7 0l-2.6 1.3v2.3l2.6-1.3V9.2z'/><path d='M12 12l-4 2v4.5l4 2 4-2v-4.5l-4-2zm0 1l3.1 1.5-3.1 1.5-3.1-1.5 3.1-1.5zm-3.1 2.2l2.6 1.3v2.3l-2.6-1.3v-2.3zm5.7 0l-2.6 1.3v2.3l2.6-1.3v-2.3z'/></g></svg>">
@@ -13,11 +13,16 @@
     <!-- FontAwesome for Premium Icons -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
+        html, body {
+            height: 100%;
+            height: 100dvh;
+            overflow: hidden;
+            overscroll-behavior: none;
+        }
         body {
             font-family: 'Inter', sans-serif;
             background-color: #0f172a;
             color: #f8fafc;
-            overflow: hidden;
         }
         .glass-header {
             background: rgba(15, 23, 42, 0.75);
@@ -107,12 +112,15 @@
             backdrop-filter: blur(16px);
             -webkit-backdrop-filter: blur(16px);
             border-left: 2px solid rgba(16, 185, 129, 0.3);
+            overflow: hidden;
         }
         .editor-closed {
             transform: translateX(100%) !important;
+            pointer-events: none;
         }
         .editor-open {
             transform: translateX(0) !important;
+            pointer-events: auto;
         }
         .vertical-text {
             writing-mode: vertical-rl;
@@ -149,26 +157,66 @@
         .custom-scrollbar::-webkit-scrollbar-thumb:hover {
             background: rgba(255, 255, 255, 0.3);
         }
+        @media (max-width: 767px) {
+            .editor-drawer {
+                width: 100% !important;
+                border-left: none !important;
+                position: fixed !important;
+                top: 0 !important;
+                left: 0 !important;
+                right: 0 !important;
+                bottom: 0 !important;
+                height: 100% !important;
+                height: 100dvh !important;
+                max-height: 100dvh !important;
+                z-index: 40 !important;
+                overflow: hidden !important;
+            }
+            .preview-container.editor-active iframe {
+                display: none !important;
+                width: 0 !important;
+                margin-right: 0 !important;
+            }
+            .drafts-sidebar {
+                width: 100% !important;
+            }
+            #editor-status-msg {
+                max-width: 120px !important;
+            }
+            #view-controls {
+                display: none !important;
+            }
+            body.editor-active .glass-header,
+            body:has(.preview-container.editor-active) .glass-header {
+                display: none !important;
+            }
+            body.editor-active .preview-container,
+            body:has(.preview-container.editor-active) .preview-container {
+                height: 100vh !important;
+                height: 100dvh !important;
+                padding: 0 !important;
+            }
+        }
     </style>
 </head>
 <body class="flex flex-col h-screen w-screen">
 
     <!-- TOP GLASSBAR -->
-    <header class="glass-header w-full flex items-center justify-between px-6 z-20 shrink-0">
+    <header class="glass-header w-full flex items-center justify-between px-3 md:px-6 z-20 shrink-0">
         <!-- LEFT: Logo & Status & Metrics -->
-        <div class="flex items-center space-x-4 shrink-0">
+        <div class="flex items-center space-x-1.5 md:space-x-4 shrink-0">
             <div class="flex items-center space-x-2">
                 <i class="fa-solid fa-cubes text-emerald-400 text-xl"></i>
-                <span class="font-bold text-lg tracking-wide bg-gradient-to-r from-emerald-400 to-cyan-400 bg-clip-text text-transparent">Hugo Deck</span>
+                <span class="hidden md:inline font-bold text-lg tracking-wide bg-gradient-to-r from-emerald-400 to-cyan-400 bg-clip-text text-transparent">Hugo Deck</span>
             </div>
-            <div class="h-4 w-px bg-slate-700"></div>
+            <div class="hidden md:block h-4 w-px bg-slate-700"></div>
             <div class="flex items-center space-x-2 bg-slate-800/60 px-3 py-1 rounded-full border border-slate-700/50">
                 <span id="status-led" class="h-2.5 w-2.5 rounded-full led-red"></span>
                 <span id="status-text" class="text-xs font-semibold uppercase tracking-wider text-slate-300">Offline</span>
             </div>
-            <div class="h-4 w-px bg-slate-700"></div>
+            <div class="hidden md:block h-4 w-px bg-slate-700"></div>
             <!-- Small Metrics Stack One Below Another with Full Labels -->
-            <div class="flex flex-col text-[10px] text-slate-400 font-mono leading-tight pl-1 select-none">
+            <div class="hidden md:flex flex-col text-[10px] text-slate-400 font-mono leading-tight pl-1 select-none">
                 <div>Páginas generadas: <span id="metric-pages" class="text-emerald-400 font-semibold">N/A</span></div>
                 <div>Archivos estáticos: <span id="metric-static" class="text-cyan-400 font-semibold">N/A</span></div>
                 <div>Tiempo compilación: <span id="metric-time" class="text-amber-400 font-semibold">N/A</span></div>
@@ -183,26 +231,26 @@
         </div>
 
         <!-- RIGHT: Action Controls, Drafts Checkbox, Responsive Toggles, and Utilities -->
-        <div class="flex items-center space-x-3 shrink-0">
+        <div class="flex items-center space-x-1.5 md:space-x-3 shrink-0">
             <!-- Action Controls -->
-            <div class="flex items-center space-x-2">
-                <button onclick="triggerAction('start')" id="btn-start" class="flex items-center space-x-2 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white px-4 py-1.5 rounded-lg border border-emerald-500/30 transition-all duration-200 text-sm font-medium" title="Clone & Start">
-                    <i class="fa-solid fa-rocket"></i>
-                    <span>Clone</span>
+            <div class="flex items-center space-x-1.5 md:space-x-2">
+                <button onclick="triggerAction('start')" id="btn-start" class="flex items-center space-x-2 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white px-3.5 py-2 md:px-4 md:py-1.5 rounded-lg border border-emerald-500/30 transition-all duration-200 text-base md:text-sm font-medium" title="Clone & Start">
+                    <i class="fa-solid fa-rocket text-sm md:text-xs"></i>
+                    <span class="hidden md:inline">Clone</span>
                 </button>
-                <button onclick="triggerAction('restart')" id="btn-restart" class="flex items-center space-x-2 bg-amber-500/10 hover:bg-amber-500 text-amber-300 hover:text-slate-950 px-4 py-1.5 rounded-lg border border-amber-500/20 transition-all duration-200 text-sm font-medium" title="Restart Hugo Server">
-                    <i class="fa-solid fa-arrows-rotate"></i>
-                    <span>Restart</span>
+                <button onclick="triggerAction('restart')" id="btn-restart" class="flex items-center space-x-2 bg-amber-500/10 hover:bg-amber-500 text-amber-300 hover:text-slate-950 px-3.5 py-2 md:px-4 md:py-1.5 rounded-lg border border-amber-500/20 transition-all duration-200 text-base md:text-sm font-medium" title="Restart Hugo Server">
+                    <i class="fa-solid fa-arrows-rotate text-sm md:text-xs"></i>
+                    <span class="hidden md:inline">Restart</span>
                 </button>
 
-                <button onclick="handlePushClick()" id="btn-push" class="flex items-center space-x-2 bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white px-4 py-1.5 rounded-lg border border-indigo-500/30 transition-all duration-200 text-sm font-medium" title="Push to GitHub">
-                    <i class="fa-solid fa-cloud-arrow-up text-xs"></i>
-                    <span>Push</span>
+                <button onclick="handlePushClick()" id="btn-push" class="flex items-center space-x-2 bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white px-3.5 py-2 md:px-4 md:py-1.5 rounded-lg border border-indigo-500/30 transition-all duration-200 text-base md:text-sm font-medium" title="Push to GitHub">
+                    <i class="fa-solid fa-cloud-arrow-up text-sm md:text-xs"></i>
+                    <span class="hidden md:inline">Push</span>
                 </button>
             </div>
 
             <!-- Drafts Checkbox -->
-            <div class="flex items-center bg-slate-800/40 px-3 py-1.5 rounded-lg border border-slate-700/30 text-xs">
+            <div class="hidden md:flex items-center bg-slate-800/40 px-2 md:px-3 py-1.5 rounded-lg border border-slate-700/30 text-xs">
                 <label class="flex items-center space-x-2 cursor-pointer select-none">
                     <input type="checkbox" id="chk-drafts-future" onchange="updateConfig()" class="rounded border-slate-700 text-emerald-500 focus:ring-emerald-500 bg-slate-900 w-3.5 h-3.5 transition duration-150 cursor-pointer">
                     <span class="text-slate-300 font-medium">Drafts</span>
@@ -223,12 +271,12 @@
             </div>
 
             <!-- Utilities -->
-            <button onclick="refreshIframe()" class="text-slate-400 hover:text-white p-2 rounded-lg bg-slate-800/40 hover:bg-slate-800 border border-slate-700/30 transition-all duration-150" title="Refrescar Vista Previa">
+            <button onclick="refreshIframe()" class="hidden md:inline-block text-slate-400 hover:text-white p-2 rounded-lg bg-slate-800/40 hover:bg-slate-800 border border-slate-700/30 transition-all duration-150" title="Refrescar Vista Previa">
                 <i class="fa-solid fa-rotate"></i>
             </button>
-            <button onclick="toggleTerminal(true)" class="flex items-center space-x-2 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white px-4 py-1.5 rounded-lg border border-slate-700/50 transition-all duration-150 text-sm font-medium">
+            <button onclick="toggleTerminal(true)" class="hidden md:flex items-center space-x-2 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white px-2.5 md:px-4 py-1.5 rounded-lg border border-slate-700/50 transition-all duration-150 text-sm font-medium">
                 <i class="fa-solid fa-terminal text-xs"></i>
-                <span>Logs</span>
+                <span class="hidden md:inline">Logs</span>
                 <span id="log-badge" class="h-2 w-2 rounded-full bg-emerald-400"></span>
             </button>
         </div>
@@ -282,51 +330,57 @@
         <!-- EDITOR DRAWER (Nested inside preview area for 100% bulletproof rendering) -->
         <div id="editor-drawer" class="editor-drawer editor-closed absolute top-0 bottom-0 right-0 z-40 flex flex-col">
             <!-- Drawer Header -->
-            <div class="flex items-center justify-between px-6 py-4 bg-slate-950/40 border-b border-slate-800 shrink-0">
-                <div class="flex flex-col min-w-0">
-                    <h3 class="text-sm font-bold text-slate-200 uppercase tracking-wider flex items-center space-x-2">
-                        <i class="fa-solid fa-pen-to-square text-emerald-400"></i>
-                        <span>Editor de Artículo</span>
-                    </h3>
-                    <p id="editor-file-path" class="text-[10px] font-mono text-slate-400 truncate mt-0.5 max-w-[350px]"></p>
-                    <div id="editor-status-msg" class="text-[10px] font-semibold text-slate-400 truncate mt-0.5 max-w-[350px]"></div>
+            <div id="editor-drawer-header" class="sticky top-0 z-30 flex flex-col md:flex-row md:items-center justify-between px-3 md:px-6 py-2.5 md:py-4 bg-slate-900/95 border-b border-slate-800 shrink-0 gap-2.5 md:gap-0 backdrop-blur-md">
+                <div class="flex flex-col min-w-0 w-full md:w-auto">
+                    <div class="flex flex-row items-center md:flex-col md:items-start min-w-0 w-full space-x-1.5 md:space-x-0">
+                        <div class="flex items-center space-x-1.5 shrink-0">
+                            <i class="fa-solid fa-pen-to-square text-emerald-400 text-xs md:text-sm"></i>
+                            <span class="text-xs md:text-sm font-bold text-slate-200 uppercase tracking-wider">EDITOR</span>
+                        </div>
+                        <span class="text-slate-700 text-[10px] md:hidden">|</span>
+                        <p id="editor-file-path" class="text-[9px] md:text-[10px] font-mono text-slate-400 truncate flex-1 min-w-0 md:max-w-[350px] md:mt-0.5"></p>
+                    </div>
+                    <div id="editor-status-msg" class="text-[9px] md:text-[10px] font-semibold text-slate-400 truncate mt-0.5 max-w-[150px] md:max-w-[350px]"></div>
                 </div>
-                <div class="flex items-center space-x-1">
-                    <button onclick="openLinkPickerModal()" id="btn-editor-link" class="text-slate-400 hover:text-violet-400 transition-colors duration-150 p-1.5 rounded-lg hover:bg-violet-500/10" title="Insertar enlace a otro artículo del repo">
-                        <i class="fa-solid fa-link text-sm"></i>
+                <div class="flex items-center justify-between w-full md:w-auto space-x-0.5 md:space-x-1">
+                    <button onclick="openLinkPickerModal()" id="btn-editor-link" class="text-slate-400 hover:text-violet-400 transition-colors duration-150 p-1.5 md:p-1.5 rounded-lg hover:bg-violet-500/10" title="Insertar enlace a otro artículo del blog">
+                        <i class="fa-solid fa-link text-base md:text-sm"></i>
                     </button>
-                    <button onclick="insertImagePrompt()" id="btn-editor-insert-image" class="text-slate-400 hover:text-emerald-400 transition-colors duration-150 p-1.5 rounded-lg hover:bg-emerald-500/10" title="Insertar imagen">
-                        <i class="fa-solid fa-image text-sm"></i>
+                    <button onclick="openExternalUrlModal()" id="btn-editor-ext-link" class="text-slate-400 hover:text-sky-400 transition-colors duration-150 p-1.5 md:p-1.5 rounded-lg hover:bg-sky-500/10" title="Insertar enlace a una URL (por referencia)">
+                        <i class="fa-solid fa-arrow-up-right-from-square text-base md:text-sm"></i>
                     </button>
-                    <button onclick="openRemoteTextModal()" id="btn-editor-remote-text" class="text-slate-400 hover:text-sky-400 transition-colors duration-150 p-1.5 rounded-lg hover:bg-sky-500/10" title="Insertar texto remoto (shortcode)">
-                        <i class="fa-solid fa-file-lines text-sm"></i>
+                    <button onclick="insertImagePrompt()" id="btn-editor-insert-image" class="text-slate-400 hover:text-emerald-400 transition-colors duration-150 p-1.5 md:p-1.5 rounded-lg hover:bg-emerald-500/10" title="Insertar imagen">
+                        <i class="fa-solid fa-image text-base md:text-sm"></i>
                     </button>
-                    <button onclick="openThumbnailGeneratorModal()" id="btn-editor-generate-thumbnail" class="text-slate-400 hover:text-amber-400 transition-colors duration-150 p-1.5 rounded-lg hover:bg-amber-500/10" title="Generar portada/thumbnail del artículo con IA">
-                        <i class="fa-solid fa-wand-magic-sparkles text-sm"></i>
+                    <button onclick="openRemoteTextModal()" id="btn-editor-remote-text" class="text-slate-400 hover:text-sky-400 transition-colors duration-150 p-1.5 md:p-1.5 rounded-lg hover:bg-sky-500/10" title="Insertar texto remoto (shortcode)">
+                        <i class="fa-solid fa-file-lines text-base md:text-sm"></i>
                     </button>
-                    <button onclick="moveArticle()" id="btn-editor-move" class="text-slate-400 hover:text-amber-400 transition-colors duration-150 p-1.5 rounded-lg hover:bg-amber-500/10" title="Mover este artículo a otra ubicación">
-                        <i class="fa-solid fa-folder-open text-sm"></i>
+                    <button onclick="openThumbnailGeneratorModal()" id="btn-editor-generate-thumbnail" class="text-slate-400 hover:text-amber-400 transition-colors duration-150 p-1.5 md:p-1.5 rounded-lg hover:bg-amber-500/10" title="Generar portada/thumbnail del artículo con IA">
+                        <i class="fa-solid fa-wand-magic-sparkles text-base md:text-sm"></i>
                     </button>
-                    <button onclick="saveEditedFile()" id="btn-editor-save" class="text-slate-400 hover:text-emerald-400 transition-colors duration-150 p-1.5 rounded-lg hover:bg-emerald-500/10" title="Guardar cambios">
-                        <span id="editor-save-btn-text"><i class="fa-solid fa-floppy-disk text-sm"></i></span>
+                    <button onclick="moveArticle()" id="btn-editor-move" class="text-slate-400 hover:text-amber-400 transition-colors duration-150 p-1.5 md:p-1.5 rounded-lg hover:bg-amber-500/10" title="Mover este artículo a otra ubicación">
+                        <i class="fa-solid fa-folder-open text-base md:text-sm"></i>
                     </button>
-                    <button onclick="deleteArticle()" id="btn-editor-delete" class="text-slate-500 hover:text-rose-400 transition-colors duration-150 p-1.5 rounded-lg hover:bg-rose-500/10" title="Eliminar artículo permanentemente">
-                        <i class="fa-solid fa-trash text-sm"></i>
+                    <button onclick="saveEditedFile()" id="btn-editor-save" class="text-slate-400 hover:text-emerald-400 transition-colors duration-150 p-1.5 md:p-1.5 rounded-lg hover:bg-emerald-500/10" title="Guardar cambios">
+                        <span id="editor-save-btn-text"><i class="fa-solid fa-floppy-disk text-base md:text-sm"></i></span>
                     </button>
-                    <button onclick="closeEditorDrawer()" class="text-slate-400 hover:text-white transition-colors duration-150 p-1.5 rounded-lg hover:bg-slate-800" title="Cerrar editor">
-                        <i class="fa-solid fa-xmark text-lg"></i>
+                    <button onclick="deleteArticle()" id="btn-editor-delete" class="text-slate-500 hover:text-rose-400 transition-colors duration-150 p-1.5 md:p-1.5 rounded-lg hover:bg-rose-500/10" title="Eliminar artículo permanentemente">
+                        <i class="fa-solid fa-trash text-base md:text-sm"></i>
+                    </button>
+                    <button onclick="closeEditorDrawer()" class="text-slate-400 hover:text-white transition-colors duration-150 p-1.5 md:p-1.5 rounded-lg hover:bg-slate-800" title="Cerrar editor">
+                        <i class="fa-solid fa-xmark text-lg md:text-lg"></i>
                     </button>
                 </div>
             </div>
 
             <!-- Drawer Body (Markdown Textarea) -->
-            <div class="grow flex flex-col p-4 min-h-0">
-                <textarea id="editor-textarea" class="grow w-full bg-slate-950 border border-slate-800 rounded-xl p-4 font-mono text-xs text-slate-200 placeholder-slate-600 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 resize-none overflow-y-auto custom-scrollbar leading-relaxed" placeholder="Escribe aquí tu contenido en Markdown..."></textarea>
+            <div class="grow flex flex-col p-0 md:p-4 min-h-0 overflow-hidden">
+                <textarea id="editor-textarea" class="grow min-h-0 w-full bg-transparent md:bg-slate-950 border-0 md:border border-slate-800 rounded-none md:rounded-xl p-3 md:p-4 font-mono text-xs text-slate-200 placeholder-slate-600 focus:outline-none focus:border-emerald-500 focus:ring-0 md:focus:ring-1 focus:ring-emerald-500 resize-none overflow-y-auto custom-scrollbar leading-relaxed" placeholder="Escribe aquí tu contenido en Markdown..."></textarea>
             </div>
         </div>
         
         <!-- INSERT IMAGE MODAL -->
-        <div id="image-upload-modal" class="hidden absolute inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-sm transition-opacity duration-300">
+        <div id="image-upload-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-sm transition-opacity duration-300">
             <div class="bg-slate-900 border border-slate-700/50 p-6 rounded-2xl shadow-2xl max-w-lg w-full mx-4">
                 <div class="flex items-center justify-between mb-4 border-b border-slate-800 pb-3">
                     <div class="flex items-center space-x-3">
@@ -610,52 +664,6 @@
         </div>
     </div>
 
-    <!-- ONLINE EDITOR MODAL -->
-    <div id="editor-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-sm transition-opacity duration-300">
-        <div class="bg-slate-900/95 border border-slate-700/50 rounded-2xl shadow-2xl w-11/12 h-[85vh] max-w-6xl flex flex-col overflow-hidden">
-            <!-- Modal Header -->
-            <div class="flex items-center justify-between px-6 py-4 bg-slate-950/50 border-b border-slate-800 shrink-0">
-                <div class="flex items-center space-x-3">
-                    <div class="h-10 w-10 rounded-full bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center">
-                        <i class="fa-solid fa-pen-to-square text-emerald-400"></i>
-                    </div>
-                    <div>
-                        <h3 class="text-lg font-bold text-slate-100">Editor de Artículo</h3>
-                        <p id="editor-file-path" class="text-slate-500 text-xs font-mono"></p>
-                    </div>
-                </div>
-                <button onclick="closeEditorModal()" class="text-slate-400 hover:text-white transition-colors duration-150 p-1.5 rounded-lg hover:bg-slate-800">
-                    <i class="fa-solid fa-xmark text-lg"></i>
-                </button>
-            </div>
-            
-            <!-- Modal Body -->
-            <div class="grow flex overflow-hidden min-h-0">
-                <div class="w-full flex flex-col p-4 border-r border-slate-800 min-w-0">
-                    <label class="block text-xs font-semibold text-slate-400 mb-2 uppercase tracking-wider flex justify-between items-center">
-                        <span>Contenido (Markdown)</span>
-                        <span class="text-[10px] text-slate-500 capitalize">Guarda para refrescar la vista en vivo</span>
-                    </label>
-                    <textarea id="editor-textarea" class="grow w-full bg-slate-950 border border-slate-800 rounded-xl p-4 font-mono text-sm text-slate-200 placeholder-slate-600 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 resize-none overflow-y-auto custom-scrollbar" placeholder="Escribe aquí tu contenido en Markdown..."></textarea>
-                </div>
-            </div>
-
-            <!-- Modal Footer -->
-            <div class="flex items-center justify-between px-6 py-4 bg-slate-950/50 border-t border-slate-800 shrink-0">
-                <div id="editor-status-msg" class="text-xs font-medium text-slate-400 truncate max-w-md"></div>
-                <div class="flex items-center space-x-3 shrink-0">
-                    <button onclick="closeEditorModal()" id="btn-editor-cancel" class="bg-slate-800 hover:bg-slate-750 text-slate-300 font-medium py-2 px-6 rounded-lg text-sm transition">
-                        Cancelar
-                    </button>
-                    <button onclick="saveEditedFile()" id="btn-editor-save" class="bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white font-medium py-2 px-8 rounded-lg text-sm shadow-lg hover:shadow-emerald-900/30 transition flex items-center justify-center space-x-2">
-                        <i class="fa-solid fa-floppy-disk"></i>
-                        <span id="editor-save-btn-text">Guardar y Aplicar</span>
-                    </button>
-                </div>
-            </div>
-        </div>
-    </div>
-
     <!-- MOVE ARTICLE MODAL -->
     <div id="move-article-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-sm transition-opacity duration-300">
         <div class="bg-slate-900 border border-slate-700/50 rounded-2xl shadow-2xl w-full max-w-lg mx-4 flex flex-col" style="max-height: 82vh;">
@@ -740,10 +748,71 @@
             </div>
 
             <!-- Article list -->
-            <div id="link-articles-list" class="mx-6 mb-6 overflow-y-auto bg-slate-950 border border-slate-800 rounded-xl p-2 custom-scrollbar flex flex-col space-y-0.5" style="min-height: 160px; max-height: 45vh;">
+            <div id="link-articles-list" class="mx-6 mb-3 overflow-y-auto bg-slate-950 border border-slate-800 rounded-xl p-2 custom-scrollbar flex flex-col space-y-0.5" style="min-height: 160px; max-height: 45vh;">
                 <div class="text-slate-500 py-6 text-center text-xs">
                     <i class="fa-solid fa-circle-notch animate-spin mr-2"></i>Cargando artículos...
                 </div>
+            </div>
+
+            <!-- Switcher to External URL -->
+            <div class="px-6 pb-4 pt-1 text-center shrink-0 border-t border-slate-800/60">
+                <button onclick="closeLinkPickerModal(); openExternalUrlModal();" class="text-xs text-slate-400 hover:text-sky-400 transition-colors inline-flex items-center space-x-1.5 py-1">
+                    <i class="fa-solid fa-arrow-up-right-from-square text-[11px] text-sky-400"></i>
+                    <span>¿Deseas enlazar a una URL externa en su lugar?</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- EXTERNAL URL LINK MODAL -->
+    <div id="ext-link-modal" onclick="if(event.target === this) closeExternalUrlModal()" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-sm transition-opacity duration-300">
+        <div class="bg-slate-900 border border-slate-700/50 rounded-2xl shadow-2xl w-full max-w-md mx-4 flex flex-col">
+            <!-- Header -->
+            <div class="flex items-center justify-between px-6 py-4 border-b border-slate-800 shrink-0">
+                <div class="flex items-center space-x-3">
+                    <div class="h-10 w-10 rounded-full bg-sky-500/10 border border-sky-500/20 flex items-center justify-center shrink-0">
+                        <i class="fa-solid fa-arrow-up-right-from-square text-sky-400"></i>
+                    </div>
+                    <div>
+                        <h3 class="text-base font-bold text-slate-100">Insertar Enlace URL</h3>
+                        <p class="text-[10px] text-slate-500 font-medium">Inserta el [caption] en el texto y la referencia al final del artículo</p>
+                    </div>
+                </div>
+                <button onclick="closeExternalUrlModal()" class="text-slate-400 hover:text-white transition-colors duration-150 p-1.5 rounded-lg hover:bg-slate-800 shrink-0">
+                    <i class="fa-solid fa-xmark text-lg"></i>
+                </button>
+            </div>
+
+            <!-- Content / Inputs -->
+            <div class="p-6 flex flex-col space-y-4">
+                <div>
+                    <label for="ext-link-caption" class="block text-xs font-semibold text-slate-400 mb-1.5 uppercase tracking-wider">
+                        Texto del Enlace (Caption)
+                    </label>
+                    <input type="text" id="ext-link-caption" placeholder="Ej: Mi web favorita" onkeydown="if(event.key === 'Enter') document.getElementById('ext-link-url').focus()"
+                        class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500 transition">
+                    <p class="text-[10px] text-slate-500 mt-1">Este texto aparecerá en el contenido del artículo como <code>[caption]</code>.</p>
+                </div>
+
+                <div>
+                    <label for="ext-link-url" class="block text-xs font-semibold text-slate-400 mb-1.5 uppercase tracking-wider">
+                        URL de Destino
+                    </label>
+                    <input type="text" id="ext-link-url" placeholder="https://ejemplo.com" onkeydown="if(event.key === 'Enter') submitExternalUrlLink()"
+                        class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500 transition">
+                    <p class="text-[10px] text-slate-500 mt-1">Se añadirá al bloque de enlaces al final del artículo como <code>[caption]: url</code>.</p>
+                </div>
+            </div>
+
+            <!-- Footer / Actions -->
+            <div class="flex items-center justify-end space-x-3 px-6 py-4 bg-slate-950/40 border-t border-slate-800 shrink-0 rounded-b-2xl">
+                <button onclick="closeExternalUrlModal()" class="bg-slate-800 hover:bg-slate-750 text-slate-300 font-medium py-1.5 px-4 rounded-lg text-xs transition">
+                    Cancelar
+                </button>
+                <button onclick="submitExternalUrlLink()" class="bg-sky-600 hover:bg-sky-500 text-white font-medium py-1.5 px-4 rounded-lg text-xs transition shadow-lg shadow-sky-600/20 flex items-center space-x-1.5">
+                    <i class="fa-solid fa-arrow-up-right-from-square text-xs"></i>
+                    <span>Insertar Enlace</span>
+                </button>
             </div>
         </div>
     </div>
@@ -1246,6 +1315,12 @@
                     if (btn) btn.style.setProperty('display', 'none', 'important');
                     const previewCont = document.querySelector('.preview-container');
                     if (previewCont) previewCont.classList.add('editor-active');
+                    document.body.classList.add('editor-active');
+                    lockScrollToTop();
+                    if (drawer && window.visualViewport && window.matchMedia('(max-width: 767px)').matches) {
+                        drawer.style.height = `${window.visualViewport.height}px`;
+                        drawer.style.top = `${window.visualViewport.offsetTop}px`;
+                    }
 
                     const chk = document.getElementById('chk-drafts-future');
                     if (chk && !chk.checked) {
@@ -1273,6 +1348,38 @@
                 nextBtnIcon.className = 'fa-solid fa-file-circle-plus text-[10px]';
             }
         }
+
+        function lockScrollToTop() {
+            if (window.matchMedia('(max-width: 767px)').matches) {
+                if (window.scrollY !== 0) window.scrollTo(0, 0);
+                if (document.documentElement.scrollTop !== 0) document.documentElement.scrollTop = 0;
+                if (document.body.scrollTop !== 0) document.body.scrollTop = 0;
+                const drawer = document.getElementById('editor-drawer');
+                if (drawer && drawer.scrollTop !== 0) drawer.scrollTop = 0;
+                const previewCont = document.querySelector('.preview-container');
+                if (previewCont && previewCont.scrollTop !== 0) previewCont.scrollTop = 0;
+            }
+        }
+
+        if (window.visualViewport) {
+            const handleViewportChange = () => {
+                const drawer = document.getElementById('editor-drawer');
+                if (drawer && drawer.classList.contains('editor-open') && window.matchMedia('(max-width: 767px)').matches) {
+                    lockScrollToTop();
+                    drawer.style.height = `${window.visualViewport.height}px`;
+                    drawer.style.top = `${window.visualViewport.offsetTop}px`;
+                }
+            };
+            window.visualViewport.addEventListener('resize', handleViewportChange);
+            window.visualViewport.addEventListener('scroll', handleViewportChange);
+        }
+
+        window.addEventListener('scroll', () => {
+            const drawer = document.getElementById('editor-drawer');
+            if (drawer && drawer.classList.contains('editor-open') && window.matchMedia('(max-width: 767px)').matches) {
+                lockScrollToTop();
+            }
+        }, { passive: true });
 
         async function openEditorModal() {
             console.log("openEditorModal called. currentEditablePath is:", currentEditablePath);
@@ -1307,6 +1414,12 @@
                     if (btn) btn.style.setProperty('display', 'none', 'important');
                     const previewCont = document.querySelector('.preview-container');
                     if (previewCont) previewCont.classList.add('editor-active');
+                    document.body.classList.add('editor-active');
+                    lockScrollToTop();
+                    if (window.visualViewport && window.matchMedia('(max-width: 767px)').matches) {
+                        drawer.style.height = `${window.visualViewport.height}px`;
+                        drawer.style.top = `${window.visualViewport.offsetTop}px`;
+                    }
                     console.log("Drawer opened on side with content loaded");
                     setTimeout(() => {
                         const rect = drawer.getBoundingClientRect();
@@ -1327,8 +1440,11 @@
             const drawer = document.getElementById('editor-drawer');
             drawer.classList.remove('editor-open');
             drawer.classList.add('editor-closed');
+            drawer.style.height = '';
+            drawer.style.top = '';
             const previewCont = document.querySelector('.preview-container');
             if (previewCont) previewCont.classList.remove('editor-active');
+            document.body.classList.remove('editor-active');
             
             // Re-evaluate button visibility based on the current active page
             if (currentEditablePath) {
@@ -1405,8 +1521,31 @@
             toggleDraftsSidebar(false);
         }
 
+        function syncFrontmatterDateInTextarea(textarea, updatedDate) {
+            if (!textarea || !updatedDate) return;
+            const val = textarea.value;
+            const fmMatch = val.match(/^(---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$))/);
+            if (!fmMatch) return;
+            const fm = fmMatch[1];
+            const dateMatch = fm.match(/^(date:[ \t]*)(["']?)(\d{4}-\d{2}-\d{2})(["']?)/m);
+            if (!dateMatch || dateMatch[3] === updatedDate) return;
+
+            const replaceStart = dateMatch.index + dateMatch[1].length + dateMatch[2].length;
+            const oldLen = dateMatch[3].length;
+            const delta = updatedDate.length - oldLen;
+            const selStart = textarea.selectionStart;
+            const selEnd = textarea.selectionEnd;
+            const scrollTop = textarea.scrollTop;
+
+            textarea.value = val.slice(0, replaceStart) + updatedDate + val.slice(replaceStart + oldLen);
+            textarea.selectionStart = selStart > replaceStart ? selStart + delta : selStart;
+            textarea.selectionEnd = selEnd > replaceStart ? selEnd + delta : selEnd;
+            textarea.scrollTop = scrollTop;
+        }
+
         async function saveEditedFile() {
-            const content = document.getElementById('editor-textarea').value;
+            const textarea = document.getElementById('editor-textarea');
+            const content = textarea.value;
             const statusMsg = document.getElementById('editor-status-msg');
             const saveBtn = document.getElementById('btn-editor-save');
             const saveBtnText = document.getElementById('editor-save-btn-text');
@@ -1425,6 +1564,9 @@
                 const data = await res.json();
 
                 if (res.ok && data.status === 'success') {
+                    if (data.date_updated && data.updated_date) {
+                        syncFrontmatterDateInTextarea(textarea, data.updated_date);
+                    }
                     statusMsg.textContent = '¡Guardado con éxito! Recompilando...';
                     statusMsg.className = 'text-[10px] font-semibold text-emerald-400 truncate mt-0.5 max-w-[350px]';
                     saveBtn.title = "¡Guardado con éxito!";
@@ -1746,6 +1888,185 @@
             handleAutoSave();
         }
 
+        // ── External URL Link & Footer Reference Management ──────
+        let _extLinkSelection = { start: 0, end: 0 };
+
+        function openExternalUrlModal() {
+            const modal = document.getElementById('ext-link-modal');
+            if (!modal) return;
+            if (modal.parentElement !== document.body) {
+                document.body.appendChild(modal);
+            }
+            
+            const textarea = document.getElementById('editor-textarea');
+            let selectedText = '';
+            if (textarea) {
+                _extLinkSelection.start = textarea.selectionStart;
+                _extLinkSelection.end = textarea.selectionEnd;
+                selectedText = textarea.value.substring(textarea.selectionStart, textarea.selectionEnd).trim();
+            } else {
+                _extLinkSelection.start = 0;
+                _extLinkSelection.end = 0;
+            }
+            
+            const captionInput = document.getElementById('ext-link-caption');
+            const urlInput = document.getElementById('ext-link-url');
+            
+            captionInput.value = selectedText.replace(/^\[+|\]+$/g, '');
+            urlInput.value = '';
+            
+            modal.classList.remove('hidden');
+            
+            setTimeout(() => {
+                if (captionInput.value) {
+                    urlInput.focus();
+                } else {
+                    captionInput.focus();
+                }
+            }, 60);
+        }
+
+        function closeExternalUrlModal() {
+            const modal = document.getElementById('ext-link-modal');
+            if (modal) modal.classList.add('hidden');
+        }
+
+        function parseFooterRefs(text) {
+            const lines = text.split('\n');
+            let lastNonEmptyIndex = lines.length - 1;
+            while (lastNonEmptyIndex >= 0 && lines[lastNonEmptyIndex].trim() === '') {
+                lastNonEmptyIndex--;
+            }
+            
+            const isRefLine = (l) => /^\[([^\]]+)\]:\s*(\S+)/.test(l.trim());
+            const isImg = (label, url) => {
+                if (/^\/images\//i.test(url)) return true;
+                if (/\.(jpe?g|png|gif|webp|svg|bmp|ico)(\?.*)?$/i.test(url)) return true;
+                if (/^image(-\d+)?$/i.test(label) || /^img(-\d+)?$/i.test(label)) return true;
+                return false;
+            };
+            
+            let scanIdx = lastNonEmptyIndex;
+            const refLines = [];
+            while (scanIdx >= 0) {
+                const line = lines[scanIdx];
+                if (line.trim() === '') {
+                    scanIdx--;
+                    continue;
+                }
+                if (isRefLine(line)) {
+                    refLines.unshift(line.trim());
+                    scanIdx--;
+                } else {
+                    break;
+                }
+            }
+            
+            const bodyLines = lines.slice(0, scanIdx + 1);
+            const body = bodyLines.join('\n').replace(/\s+$/, '');
+            
+            const links = [];
+            const images = [];
+            for (const r of refLines) {
+                const m = r.match(/^\[([^\]]+)\]:\s*(\S+)/);
+                if (m) {
+                    const label = m[1].trim();
+                    const url = m[2].trim();
+                    if (isImg(label, url)) {
+                        images.push(r);
+                    } else {
+                        links.push(r);
+                    }
+                }
+            }
+            return { body, links, images };
+        }
+
+        function appendOrUpdateFooterRef(fullText, refType, key, url) {
+            const { body, links, images } = parseFooterRefs(fullText);
+            const cleanKey = key.trim().replace(/^\[+|\]+$/g, '');
+            const cleanUrl = url.trim();
+            const newRefLine = `[${cleanKey}]: ${cleanUrl}`;
+            
+            if (refType === 'image') {
+                const existingIdx = images.findIndex(l => {
+                    const m = l.match(/^\[([^\]]+)\]:/);
+                    return m && m[1].trim().toLowerCase() === cleanKey.toLowerCase();
+                });
+                if (existingIdx >= 0) {
+                    images[existingIdx] = newRefLine;
+                } else {
+                    images.push(newRefLine);
+                }
+            } else {
+                const existingIdx = links.findIndex(l => {
+                    const m = l.match(/^\[([^\]]+)\]:/);
+                    return m && m[1].trim().toLowerCase() === cleanKey.toLowerCase();
+                });
+                if (existingIdx >= 0) {
+                    links[existingIdx] = newRefLine;
+                } else {
+                    links.push(newRefLine);
+                }
+            }
+            
+            const parts = [];
+            if (body) {
+                parts.push(body);
+            }
+            if (links.length > 0) {
+                parts.push(links.join('\n'));
+            }
+            if (images.length > 0) {
+                parts.push(images.join('\n'));
+            }
+            return parts.join('\n\n') + '\n';
+        }
+
+        function submitExternalUrlLink() {
+            const captionInput = document.getElementById('ext-link-caption');
+            const urlInput = document.getElementById('ext-link-url');
+            const textarea = document.getElementById('editor-textarea');
+            if (!textarea) return;
+            
+            let caption = captionInput.value.trim().replace(/^\[+|\]+$/g, '');
+            let url = urlInput.value.trim();
+            
+            if (!url) {
+                alert('Por favor, introduce una URL válida.');
+                urlInput.focus();
+                return;
+            }
+            
+            if (!caption) {
+                caption = url.replace(/^https?:\/\//i, '').replace(/\/$/, '');
+            }
+            
+            if (!/^https?:\/\//i.test(url) && !url.startsWith('/') && !url.startsWith('#') && !url.startsWith('mailto:')) {
+                url = 'https://' + url;
+            }
+            
+            const start = _extLinkSelection.start;
+            const end = _extLinkSelection.end;
+            const textToInsert = `[${caption}]`;
+            
+            const originalContent = textarea.value;
+            const beforeCursor = originalContent.substring(0, start);
+            const afterCursor = originalContent.substring(end);
+            
+            const contentWithTag = beforeCursor + textToInsert + afterCursor;
+            const newCursorPos = start + textToInsert.length;
+            
+            textarea.value = appendOrUpdateFooterRef(contentWithTag, 'link', caption, url);
+            
+            textarea.selectionStart = newCursorPos;
+            textarea.selectionEnd = newCursorPos;
+            textarea.focus();
+            
+            closeExternalUrlModal();
+            handleAutoSave();
+        }
+
         function openRemoteTextModal() {
             const modal = document.getElementById('remote-text-modal');
             if (!modal) return;
@@ -1908,6 +2229,15 @@
 
         let autoSaveTimer = null;
         function handleAutoSave() {
+            if (window.matchMedia('(max-width: 767px)').matches) {
+                // En móvil, no autoguardar para evitar refrescos inesperados de la vista previa / iframe
+                const statusMsg = document.getElementById('editor-status-msg');
+                if (statusMsg) {
+                    statusMsg.textContent = 'Modo móvil: guarda manualmente.';
+                    statusMsg.className = 'text-xs font-semibold text-amber-400 truncate max-w-md';
+                }
+                return;
+            }
             const statusMsg = document.getElementById('editor-status-msg');
             if (statusMsg) {
                 statusMsg.textContent = 'Escribiendo...';
@@ -1916,7 +2246,8 @@
             
             clearTimeout(autoSaveTimer);
             autoSaveTimer = setTimeout(async () => {
-                const content = document.getElementById('editor-textarea').value;
+                const textarea = document.getElementById('editor-textarea');
+                const content = textarea.value;
                 if (statusMsg) {
                     statusMsg.innerHTML = '<i class="fa-solid fa-circle-notch animate-spin mr-1 text-emerald-400"></i> Auto-guardando...';
                 }
@@ -1929,6 +2260,9 @@
                     });
                     const data = await res.json();
                     if (res.ok && data.status === 'success') {
+                        if (data.date_updated && data.updated_date) {
+                            syncFrontmatterDateInTextarea(textarea, data.updated_date);
+                        }
                         if (statusMsg) {
                             statusMsg.innerHTML = '<i class="fa-solid fa-circle-check text-emerald-400 mr-1"></i> Cambios guardados automáticamente';
                             statusMsg.className = 'text-xs font-semibold text-emerald-400 truncate max-w-md';
@@ -1966,6 +2300,7 @@
             const textarea = document.getElementById('editor-textarea');
             if (textarea) {
                 const syncScroll = () => {
+                    if (window.matchMedia('(max-width: 767px)').matches) return;
                     const percentage = textarea.scrollTop / (textarea.scrollHeight - textarea.clientHeight);
                     const iframe = document.getElementById('preview-iframe');
                     if (iframe && iframe.contentWindow) {
@@ -1980,6 +2315,27 @@
                 textarea.addEventListener('keyup', syncScroll);
                 textarea.addEventListener('click', syncScroll);
                 textarea.addEventListener('input', handleAutoSave);
+                textarea.addEventListener('keydown', (e) => {
+                    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+                        e.preventDefault();
+                        openExternalUrlModal();
+                    }
+                });
+                textarea.addEventListener('paste', () => {
+                    if (window.matchMedia('(max-width: 767px)').matches) {
+                        requestAnimationFrame(lockScrollToTop);
+                        setTimeout(lockScrollToTop, 50);
+                        setTimeout(lockScrollToTop, 150);
+                        setTimeout(lockScrollToTop, 300);
+                    }
+                });
+                textarea.addEventListener('focus', () => {
+                    if (window.matchMedia('(max-width: 767px)').matches) {
+                        requestAnimationFrame(lockScrollToTop);
+                        setTimeout(lockScrollToTop, 100);
+                        setTimeout(lockScrollToTop, 300);
+                    }
+                });
             }
         }
 
@@ -2636,17 +2992,11 @@
             const beforeCursor = originalContent.substring(0, startPos);
             const afterCursor = originalContent.substring(endPos);
             
-            let newContent = beforeCursor + textToInsert + afterCursor;
-            
-            const refLine = `\n[image-${num}]: /images/${filename}`;
-            if (!newContent.endsWith('\n')) {
-                newContent += '\n';
-            }
-            newContent += refLine;
-            
-            textarea.value = newContent;
-            
+            const contentWithTag = beforeCursor + textToInsert + afterCursor;
             const newCursorPos = startPos + textToInsert.length;
+            
+            textarea.value = appendOrUpdateFooterRef(contentWithTag, 'image', `image-${num}`, `/images/${filename}`);
+            
             textarea.selectionStart = newCursorPos;
             textarea.selectionEnd = newCursorPos;
             textarea.focus();

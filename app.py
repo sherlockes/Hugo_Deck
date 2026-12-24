@@ -1,4 +1,6 @@
 import os
+import re
+import datetime
 import subprocess
 import shutil
 import threading
@@ -221,6 +223,56 @@ def get_edit_info():
     except Exception as e:
         return jsonify({"editable": False, "error": str(e)}), 500
 
+FRONTMATTER_RE = re.compile(r'^(---\r?\n)(.*?)(\r?\n---(?:\r?\n|$))', re.DOTALL)
+FRONTMATTER_DATE_RE = re.compile(r'^(date:[ \t]*)(["\']?)(\d{4}-\d{2}-\d{2})(["\']?)([ \t]*)$', re.MULTILINE)
+
+
+def _extract_frontmatter_date(content):
+    """Returns the YYYY-MM-DD date inside YAML front matter, or None."""
+    fm_match = FRONTMATTER_RE.match(content or "")
+    if not fm_match:
+        return None
+    date_match = FRONTMATTER_DATE_RE.search(fm_match.group(2))
+    return date_match.group(3) if date_match else None
+
+
+def _update_markdown_frontmatter_date(rel_file_path, new_content, existing_content):
+    """Updates YAML front matter date to today when a Markdown file changes and date wasn't manually edited."""
+    if not rel_file_path.lower().endswith(".md") or new_content == existing_content:
+        return new_content, False, None
+
+    fm_match = FRONTMATTER_RE.match(new_content)
+    if not fm_match:
+        return new_content, False, None
+
+    old_date = _extract_frontmatter_date(existing_content)
+    date_match = FRONTMATTER_DATE_RE.search(fm_match.group(2))
+    if not date_match:
+        return new_content, False, None
+
+    current_date = date_match.group(3)
+    if old_date is not None and current_date != old_date:
+        return new_content, False, None
+
+    today_iso = datetime.date.today().isoformat()
+    if current_date == today_iso:
+        return new_content, False, None
+
+    fm_body = fm_match.group(2)
+    updated_fm_body = (
+        fm_body[:date_match.start(3)]
+        + today_iso
+        + fm_body[date_match.end(3):]
+    )
+    updated_content = (
+        fm_match.group(1)
+        + updated_fm_body
+        + fm_match.group(3)
+        + new_content[fm_match.end():]
+    )
+    return updated_content, True, today_iso
+
+
 @app.route("/api/save-file", methods=["POST"])
 def save_file():
     update_activity()
@@ -240,10 +292,26 @@ def save_file():
         return jsonify({"status": "error", "message": "File not found"}), 404
         
     try:
+        with open(full_path, "r", encoding="utf-8") as f:
+            existing_content = f.read()
+
+        updated_content, date_updated, updated_date = _update_markdown_frontmatter_date(
+            rel_file_path, content, existing_content
+        )
+
         with open(full_path, "w", encoding="utf-8") as f:
-            f.write(content)
-        add_log(f"📝 Artículo modificado y guardado en disco: {rel_file_path}")
-        return jsonify({"status": "success", "message": "Artículo guardado con éxito."})
+            f.write(updated_content)
+        if date_updated:
+            add_log(f"📝 Artículo modificado y guardado en disco: {rel_file_path} (fecha actualizada a {updated_date})")
+        else:
+            add_log(f"📝 Artículo modificado y guardado en disco: {rel_file_path}")
+        return jsonify({
+            "status": "success",
+            "message": "Artículo guardado con éxito.",
+            "content": updated_content,
+            "date_updated": date_updated,
+            "updated_date": updated_date
+        })
     except Exception as e:
         add_log(f"❌ Error al guardar artículo: {e}")
         return jsonify({"status": "error", "message": str(e)}), 500
@@ -951,7 +1019,198 @@ def stop_hugo_internal():
 
 import io
 import re
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
+
+def _get_env_setting(key, default=None):
+    """Reads a setting from environment variables or /site/.env."""
+    val = os.environ.get(key)
+    if val:
+        return val.strip().strip('"').strip("'")
+    dotenv_path = "/site/.env"
+    if os.path.exists(dotenv_path):
+        try:
+            with open(dotenv_path, "r", encoding="utf-8") as f:
+                for line in f:
+                    stripped = line.strip()
+                    if stripped.startswith(f"{key}="):
+                        parsed = stripped.split("=", 1)[1].strip().strip('"').strip("'")
+                        if parsed:
+                            return parsed
+                        break
+        except Exception:
+            pass
+    return default
+
+def _load_title_font(size):
+    """Loads Lato-Heavy font from mounted fonts directory with safe fallbacks."""
+    candidates = [
+        "/site/fonts/Lato-Heavy.ttf",
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts", "Lato-Heavy.ttf"),
+        "/usr/share/fonts/truetype/lato/Lato-Heavy.ttf",
+        "/usr/share/fonts/truetype/lato/Lato-Bold.ttf",
+    ]
+    for path in candidates:
+        if os.path.exists(path):
+            try:
+                return ImageFont.truetype(path, size)
+            except Exception:
+                continue
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
+
+def _max_font_for_text(draw, text, max_width, min_size=14, max_size=52):
+    """Finds the largest font size that fits text within max_width."""
+    lo, hi = min_size, max_size
+    best = min_size
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        font = _load_title_font(mid)
+        bbox = draw.textbbox((0, 0), text, font=font)
+        if (bbox[2] - bbox[0]) <= max_width:
+            best = mid
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return best
+
+def _layout_title_lines(draw, title, max_width=284):
+    """Lays out the title on 1 or 2 lines (3 only for extreme lengths) at maximum readable size."""
+    words = title.strip().split()
+    if not words:
+        return [], _load_title_font(36)
+
+    s1 = _max_font_for_text(draw, title, max_width, min_size=14, max_size=52)
+    if len(words) == 1 or s1 >= 34:
+        return [title], _load_title_font(s1)
+
+    best_s2 = 0
+    best_lines2 = None
+    best_diff = 10**9
+    for i in range(1, len(words)):
+        l1 = " ".join(words[:i])
+        l2 = " ".join(words[i:])
+        s = min(
+            _max_font_for_text(draw, l1, max_width, min_size=14, max_size=46),
+            _max_font_for_text(draw, l2, max_width, min_size=14, max_size=46),
+        )
+        font = _load_title_font(s)
+        w1 = draw.textbbox((0, 0), l1, font=font)[2]
+        w2 = draw.textbbox((0, 0), l2, font=font)[2]
+        diff = abs(w1 - w2)
+        if s > best_s2 or (s == best_s2 and diff < best_diff):
+            best_s2 = s
+            best_lines2 = [l1, l2]
+            best_diff = diff
+
+    if best_s2 >= 22 or len(words) < 5:
+        return best_lines2, _load_title_font(best_s2)
+
+    # Fallback to 3 lines only if 2 lines would be smaller than 22px
+    best_s3 = best_s2
+    best_lines3 = best_lines2
+    best_diff3 = 10**9
+    for i in range(1, len(words) - 1):
+        for j in range(i + 1, len(words)):
+            l1 = " ".join(words[:i])
+            l2 = " ".join(words[i:j])
+            l3 = " ".join(words[j:])
+            s = min(
+                _max_font_for_text(draw, l1, max_width, min_size=14, max_size=34),
+                _max_font_for_text(draw, l2, max_width, min_size=14, max_size=34),
+                _max_font_for_text(draw, l3, max_width, min_size=14, max_size=34),
+            )
+            font = _load_title_font(s)
+            widths = [draw.textbbox((0, 0), ln, font=font)[2] for ln in (l1, l2, l3)]
+            diff = max(widths) - min(widths)
+            if s > best_s3 or (s == best_s3 and diff < best_diff3):
+                best_s3 = s
+                best_lines3 = [l1, l2, l3]
+                best_diff3 = diff
+    return best_lines3, _load_title_font(best_s3)
+
+def _measure_title_block(title, canvas_width=300, margin_x=8, top_y=8, line_gap=6):
+    """Computes title lines, font, and bottom y coordinate without drawing."""
+    tmp = Image.new("RGBA", (canvas_width, canvas_width), (255, 255, 255, 255))
+    draw = ImageDraw.Draw(tmp)
+    lines, font = _layout_title_lines(draw, title, max_width=canvas_width - 2 * margin_x)
+    y = top_y
+    for idx, line in enumerate(lines):
+        bbox = draw.textbbox((0, 0), line, font=font)
+        h = bbox[3] - bbox[1]
+        y += h + (line_gap if idx < len(lines) - 1 else 0)
+    return lines, font, y
+
+def _draw_title_block(canvas, lines, font, top_y=8, line_gap=6, color=(56, 65, 74, 255)):
+    """Draws centered title lines onto canvas at the top."""
+    draw = ImageDraw.Draw(canvas)
+    y = top_y
+    for idx, line in enumerate(lines):
+        bbox = draw.textbbox((0, 0), line, font=font)
+        w = bbox[2] - bbox[0]
+        h = bbox[3] - bbox[1]
+        x = (canvas.width - w) // 2 - bbox[0]
+        draw.text((x, y - bbox[1]), line, font=font, fill=color)
+        y += h + (line_gap if idx < len(lines) - 1 else 0)
+
+def _extract_and_fit_illustration(gen_img, target_box):
+    """Keys out exterior white/off-white margins, crops tightly, and scales to fill target_box."""
+    work = gen_img.convert("RGBA")
+    w, h = work.size
+    px = work.load()
+
+    # Sample perimeter pixels to determine exterior background color
+    border_pixels = []
+    for x in range(0, w, max(1, w // 40)):
+        border_pixels.append(px[x, 0][:3])
+        border_pixels.append(px[x, h - 1][:3])
+    for y in range(0, h, max(1, h // 40)):
+        border_pixels.append(px[0, y][:3])
+        border_pixels.append(px[w - 1, y][:3])
+
+    bg_rgb = tuple(sorted(c[i] for c in border_pixels)[len(border_pixels) // 2] for i in range(3))
+
+    if min(bg_rgb) >= 215:
+        seeds = []
+        step_x = max(1, w // 16)
+        step_y = max(1, h // 16)
+        for x in range(0, w, step_x):
+            seeds.extend([(x, 0), (x, h - 1)])
+        for y in range(0, h, step_y):
+            seeds.extend([(0, y), (w - 1, y)])
+        seeds.extend([(w - 1, 0), (0, h - 1), (w - 1, h - 1)])
+
+        for sx, sy in seeds:
+            cur = px[sx, sy]
+            if cur[3] == 0:
+                continue
+            if max(abs(cur[i] - bg_rgb[i]) for i in range(3)) <= 18:
+                ImageDraw.floodfill(work, (sx, sy), (255, 255, 255, 0), thresh=22)
+
+    bbox = work.getchannel("A").getbbox()
+    if bbox:
+        pad = 2
+        crop_box = (
+            max(0, bbox[0] - pad),
+            max(0, bbox[1] - pad),
+            min(w, bbox[2] + pad),
+            min(h, bbox[3] + pad),
+        )
+        work = work.crop(crop_box)
+
+    x0, y0, x1, y1 = target_box
+    avail_w = max(1, x1 - x0)
+    avail_h = max(1, y1 - y0)
+    cw, ch = work.size
+    scale = min(avail_w / cw, avail_h / ch)
+    new_w = max(1, int(round(cw * scale)))
+    new_h = max(1, int(round(ch * scale)))
+
+    resized = work.resize((new_w, new_h), Image.Resampling.LANCZOS)
+    paste_x = x0 + (avail_w - new_w) // 2
+    paste_y = y0 + (avail_h - new_h) // 2
+    return resized, (paste_x, paste_y)
 
 def slugify_simple(text):
     text = text.lower()
@@ -1041,36 +1300,23 @@ def generate_thumbnail():
     if not meta:
         return jsonify({"status": "error", "message": f"No se pudo leer la metadata del artículo en la ruta: {file_path}"}), 400
         
-    api_key = os.environ.get("OPENROUTER_API_KEY")
-    if not api_key:
-        dotenv_path = "/site/.env"
-        if os.path.exists(dotenv_path):
-            with open(dotenv_path, "r") as f:
-                for line in f:
-                    if line.startswith("OPENROUTER_API_KEY="):
-                        api_key = line.split("=", 1)[1].strip().strip('"').strip("'")
-                        break
-                        
+    api_key = _get_env_setting("OPENROUTER_API_KEY")
     if not api_key:
         return jsonify({
             "status": "error", 
             "message": "Falta la clave API de OpenRouter. Por favor, añádela como OPENROUTER_API_KEY en tu archivo .env y reinicia el servicio."
         }), 400
-        
-    model = os.environ.get("OPENROUTER_IMAGE_MODEL")
-    if not model:
-        dotenv_path = "/site/.env"
-        if os.path.exists(dotenv_path):
-            with open(dotenv_path, "r") as f:
-                for line in f:
-                    if line.startswith("OPENROUTER_IMAGE_MODEL="):
-                        model = line.split("=", 1)[1].strip().strip('"').strip("'")
-                        break
-    if not model:
-        model = "google/gemini-2.5-flash-image"
-        
+
+    model = _get_env_setting("OPENROUTER_IMAGE_MODEL", "google/gemini-2.5-flash-image")
     image_title = custom_title if custom_title else meta["title"]
-    
+
+    # Pre-measure title block so we know the exact remaining area for the illustrations
+    title_lines, title_font, title_bottom_y = _measure_title_block(image_title)
+    illustration_box = (4, title_bottom_y + 6, 296, 296)
+    avail_w = illustration_box[2] - illustration_box[0]
+    avail_h = illustration_box[3] - illustration_box[1]
+    target_aspect = "4:3" if (avail_w / max(1, avail_h)) >= 1.25 else "1:1"
+
     # Read the article content snippet
     article_content = ""
     try:
@@ -1078,93 +1324,153 @@ def generate_thumbnail():
             article_content = f.read()
     except Exception as e:
         add_log(f"⚠️ Error al leer contenido completo para prompt: {e}")
-        
-    # Generate optimized prompt via Gemini 2.5 Flash on OpenRouter
-    add_log("🧠 Optimizando prompt para el thumbnail con Gemini...")
+
+    # Generate optimized illustration-only prompt via Gemini on OpenRouter
+    add_log("🧠 Optimizando prompt de ilustraciones para el thumbnail con Gemini...")
     optimized_prompt = ""
     import urllib.request
+    import urllib.error
     import json
-    try:
-        llm_headers = {
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json"
-        }
-        llm_payload = {
-            "model": "google/gemini-2.5-flash",
-            "messages": [
-                {
-                    "role": "system",
-                    "content": (
-                        "You are an expert graphic designer. Read the article title, tags, and content, "
-                        "and output a single detailed prompt for an image generation model (FLUX/SDXL) to design the article's cover/thumbnail.\n"
-                        "Requirements for the generated image:\n"
-                        f"1. The text '{image_title}' must be written clearly and legibly at the top of the image in a modern, elegant, clean sans-serif font. The text must occupy the full width and approximately the top 90px of the 300px image, using a large font size to make it highly visible and prominent.\n"
-                        f"2. Below the title, include high-quality, professional, minimalist 3D illustrations, drawings, or icons representing the core topic of the article and specifically referring to its tags: {', '.join(meta['tags'])}.\n"
-                        "3. The background must be solid, pure white. Do not use dark, black, or colorful backgrounds. The entire background of the image must be completely white.\n"
-                        "4. The illustrations and drawings must occupy all the remaining useful space of the 300x300px canvas, except for the top 90px (reserved for the title), the bottom 50px (reserved for the blog name, from y=250px to y=300px), and the bottom-right 100x100px corner (reserved for the logo, from x=200px to x=300px and y=200px to y=300px) which must be kept completely clean and empty of main subjects.\n"
-                        "Important: Return ONLY the raw prompt text. No introduction, no quotes, no markdown blocks."
-                    )
-                },
-                {
-                    "role": "user",
-                    "content": f"Title: {image_title}\nTags: {', '.join(meta['tags'])}\nContent snippet:\n{article_content[:2000]}"
-                }
-            ],
-            "temperature": 0.5
-        }
-        
-        req = urllib.request.Request(
-            "https://openrouter.ai/api/v1/chat/completions",
-            data=json.dumps(llm_payload).encode("utf-8"),
-            headers=llm_headers,
-            method="POST"
-        )
-        with urllib.request.urlopen(req, timeout=20) as response:
-            res_data = json.loads(response.read().decode("utf-8"))
-            choices = res_data.get("choices", [])
-            if choices:
-                optimized_prompt = choices[0].get("message", {}).get("content", "").strip()
-                if optimized_prompt.startswith('"') and optimized_prompt.endswith('"'):
-                    optimized_prompt = optimized_prompt[1:-1].strip()
-                add_log(f"🧠 Prompt optimizado por IA: {optimized_prompt}")
-    except Exception as e:
-        add_log(f"⚠️ Error al llamar a Gemini para optimizar el prompt: {e}")
-        
+
+    custom_text_model = _get_env_setting("OPENROUTER_TEXT_MODEL")
+    text_models = [custom_text_model] if custom_text_model else [
+        "google/gemini-2.5-flash-lite",
+        "google/gemini-3-flash-preview",
+        "google/gemini-3.5-flash",
+    ]
+    llm_headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json"
+    }
+    system_prompt = (
+        "You are an expert graphic designer and illustrator. Read the article title, tags, and content, "
+        "and output a single detailed prompt for an image generation model (FLUX/SDXL) to generate ONLY the illustrations "
+        "for a tech blog article cover (the title text will be overlaid separately in post-processing).\n"
+        "Requirements for the generated image:\n"
+        "1. STRICTLY NO TEXT: Never include any text, titles, words, letters, numbers, labels, or typography in the image. "
+        "Always end the prompt with: 'no text, no words, no letters, no typography, pure solid white #FFFFFF background'.\n"
+        f"2. SUBJECTS & DENSITY: Describe a rich, vibrant, large-scale cluster of 2 to 4 interconnected modern 3D/vector editorial illustrations, "
+        f"icons, and concrete objects representing the core story and inspired by the tags ({', '.join(meta['tags'])}). "
+        "The illustrations must be LARGE, BOLD, and tightly composed so they fill 85-95% of the entire frame from left edge to right edge and top to bottom — "
+        "NO tiny centered icon floating in huge empty white space. Arrange key focal objects across the left, center, and upper-middle, "
+        "keeping the bottom-right corner slightly secondary so a foreground mascot later won't hide the main subject.\n"
+        "3. PURE WHITE BACKGROUND: Everything must be cleanly isolated on a pure solid white (#FFFFFF) background. "
+        "No colored backdrops, no gray studio gradients, no dark rooms, no borders, no frames.\n"
+        "4. CRITICAL SAFETY & MODERATION RULE: Never include direct trademarked brand names, company names, or logos "
+        "(such as 'Google', 'YouTube', 'Apple', 'Microsoft', 'Linux Mint', 'IKEA', 'Tesla', 'WhatsApp', 'AdGuard', 'Docker', etc.) "
+        "in the prompt, as Black Forest Labs moderation will reject trademarked names. Translate every brand or product into generic visual concepts "
+        "(e.g., 'red play-button media icon blocked by a blue security shield', 'open silver laptop showing a bright warning triangle connected by a thick black cable to a dark external monitor', "
+        "'flat-pack wooden shelf beside a glowing smart LED bulb and compact wireless round switch').\n"
+        "Important: Return ONLY the raw prompt text. No introduction, no quotes, no markdown blocks."
+    )
+
+    for text_model in text_models:
+        try:
+            llm_payload = {
+                "model": text_model,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {
+                        "role": "user",
+                        "content": f"Title: {image_title}\nTags: {', '.join(meta['tags'])}\nContent snippet:\n{article_content[:2000]}"
+                    }
+                ],
+                "temperature": 0.5
+            }
+            req = urllib.request.Request(
+                "https://openrouter.ai/api/v1/chat/completions",
+                data=json.dumps(llm_payload).encode("utf-8"),
+                headers=llm_headers,
+                method="POST"
+            )
+            with urllib.request.urlopen(req, timeout=20) as response:
+                res_data = json.loads(response.read().decode("utf-8"))
+                choices = res_data.get("choices", [])
+                if choices:
+                    optimized_prompt = choices[0].get("message", {}).get("content", "").strip()
+                    if optimized_prompt.startswith('"') and optimized_prompt.endswith('"'):
+                        optimized_prompt = optimized_prompt[1:-1].strip()
+                    if optimized_prompt:
+                        add_log(f"🧠 Prompt optimizado ({text_model}): {optimized_prompt}")
+                        break
+        except urllib.error.HTTPError as e:
+            err_msg = f"HTTP Error {e.code}"
+            try:
+                err_body = e.read().decode("utf-8", errors="replace")
+                err_json = json.loads(err_body)
+                if "error" in err_json and isinstance(err_json["error"], dict):
+                    err_msg = err_json["error"].get("message", err_msg)
+                elif "message" in err_json:
+                    err_msg = err_json.get("message", err_msg)
+            except Exception:
+                pass
+            add_log(f"⚠️ Error al llamar a {text_model} ({e.code}): {err_msg}")
+        except Exception as e:
+            add_log(f"⚠️ Error al llamar a {text_model} para optimizar el prompt: {e}")
+
     if not optimized_prompt:
-        # Fallback if LLM fails
-        tags_str = ", ".join(meta["tags"]) if meta["tags"] else "tecnología"
-        optimized_prompt = f"A beautiful, clean, modern tech illustration representing the theme: {tags_str}. The text '{image_title}' must be written clearly at the top in a clean, legible, modern font, spanning the full width of the image and occupying approximately the top 90px with a large font size. Solid pure white background. Minimalist 3D render, centered composition. The illustrations must occupy the remaining space, keeping the bottom 50px and bottom-right 100x100px corner clean."
+        # Fallback if all LLM calls fail (keep generic to avoid moderation blocks)
+        blocked_brands = {"google drive", "google", "youtube", "apple", "microsoft", "amazon", "facebook", "meta", "ikea", "tesla", "whatsapp"}
+        clean_tags = [t for t in meta["tags"] if t.lower() not in blocked_brands]
+        tags_str = ", ".join(clean_tags) if clean_tags else "modern technology and software tools"
+        optimized_prompt = (
+            f"A large, vibrant, tightly composed cluster of modern 3D and vector editorial tech illustrations representing {tags_str}, "
+            "filling almost the entire frame edge-to-edge with bold colorful objects arranged across the left and center, "
+            "cleanly isolated on a pure solid white #FFFFFF background, no gray backdrop, no borders, no text, no words, no letters, no typography."
+        )
 
     payload = {
         "model": model,
         "prompt": optimized_prompt,
-        "aspect_ratio": "1:1",
+        "aspect_ratio": target_aspect,
         "n": 1
     }
-    
-    add_log(f"🎨 Llamando a OpenRouter ({model}) para generar thumbnail...")
-    try:
-        req = urllib.request.Request(
+
+    def _call_openrouter_image(req_payload):
+        req_obj = urllib.request.Request(
             "https://openrouter.ai/api/v1/images",
-            data=json.dumps(payload).encode("utf-8"),
+            data=json.dumps(req_payload).encode("utf-8"),
             headers={
                 "Authorization": f"Bearer {api_key}",
                 "Content-Type": "application/json"
             },
             method="POST"
         )
-        with urllib.request.urlopen(req, timeout=60) as response:
-            res_data = json.loads(response.read().decode("utf-8"))
-            
+        with urllib.request.urlopen(req_obj, timeout=60) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    add_log(f"🎨 Llamando a OpenRouter ({model}, {target_aspect}) para generar ilustraciones...")
+    try:
+        try:
+            res_data = _call_openrouter_image(payload)
+        except urllib.error.HTTPError as aspect_err:
+            err_preview = ""
+            try:
+                err_preview = aspect_err.read().decode("utf-8", errors="replace")
+            except Exception:
+                pass
+            if target_aspect != "1:1" and "aspect" in err_preview.lower():
+                add_log("⚠️ El modelo no aceptó aspect_ratio 4:3; reintentando con 1:1...")
+                payload["aspect_ratio"] = "1:1"
+                res_data = _call_openrouter_image(payload)
+            else:
+                raise urllib.error.HTTPError(
+                    aspect_err.url,
+                    aspect_err.code,
+                    err_preview or aspect_err.reason,
+                    aspect_err.headers,
+                    io.BytesIO(err_preview.encode("utf-8")) if err_preview else None,
+                )
+
         img_data = res_data.get("data", [])
         if not img_data:
             add_log(f"❌ Respuesta API de OpenRouter vacía: {res_data}")
             return jsonify({"status": "error", "message": "No se recibieron datos de imagen en la respuesta de OpenRouter."}), 500
-            
+
         first_img = img_data[0]
         img_url = first_img.get("url")
         img_b64 = first_img.get("b64_json")
-        
+
         img_bytes = None
         if img_b64:
             import base64
@@ -1172,12 +1478,16 @@ def generate_thumbnail():
         elif img_url:
             with urllib.request.urlopen(img_url, timeout=30) as img_res:
                 img_bytes = img_res.read()
-                
+
         if not img_bytes:
             return jsonify({"status": "error", "message": "No se pudo descargar o decodificar la imagen generada."}), 500
-            
-        gen_img = Image.open(io.BytesIO(img_bytes)).convert("RGBA")
-        gen_img = gen_img.resize((300, 300), Image.Resampling.LANCZOS)
+
+        raw_img = Image.open(io.BytesIO(img_bytes))
+        canvas = Image.new("RGBA", (300, 300), (255, 255, 255, 255))
+        fitted_art, paste_pos = _extract_and_fit_illustration(raw_img, illustration_box)
+        canvas.alpha_composite(fitted_art, dest=paste_pos)
+        _draw_title_block(canvas, title_lines, title_font)
+        gen_img = canvas
 
         overlay_path = "/site/thumbnail_overlay.png"
         if not os.path.exists(overlay_path):
@@ -1237,6 +1547,21 @@ def generate_thumbnail():
             "web_url": f"/static/images/{filename}"
         })
         
+    except urllib.error.HTTPError as e:
+        err_msg = f"HTTP Error {e.code}"
+        try:
+            err_body = e.read().decode("utf-8", errors="replace")
+            err_json = json.loads(err_body)
+            if "error" in err_json and isinstance(err_json["error"], dict):
+                err_msg = err_json["error"].get("message", err_msg)
+            elif "message" in err_json:
+                err_msg = err_json.get("message", err_msg)
+            elif err_body:
+                err_msg = f"{err_msg}: {err_body[:200]}"
+        except Exception:
+            pass
+        add_log(f"❌ Error al generar thumbnail ({e.code}): {err_msg}")
+        return jsonify({"status": "error", "message": err_msg}), e.code
     except Exception as e:
         add_log(f"❌ Error al generar thumbnail: {e}")
         return jsonify({"status": "error", "message": str(e)}), 500
@@ -1474,9 +1799,355 @@ def git_push():
         add_log(f"❌ Excepción durante Git Push: {e}")
         return jsonify({"status": "error", "message": str(e)}), 500
 
+# --- Mastodon RSS Auto-Publisher ---
+
+import hashlib
+import html
+import json
+import urllib.error
+import urllib.request
+import xml.etree.ElementTree as ET
+
+DEFAULT_MASTODON_RSS_URL = "https://sherblog.es/index.xml"
+DEFAULT_MASTODON_INSTANCE = "https://mas.to"
+DEFAULT_MASTODON_POLL_INTERVAL = 3600
+MASTODON_MAX_STATUS_CHARS = 500
+mastodon_lock = threading.Lock()
+
+
+def _get_mastodon_state_path():
+    """Returns the persistent path for storing published Mastodon RSS item IDs."""
+    site_data = "/site/data"
+    if os.path.isdir(site_data):
+        return os.path.join(site_data, "mastodon_state.json")
+    local_data = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+    os.makedirs(local_data, exist_ok=True)
+    return os.path.join(local_data, "mastodon_state.json")
+
+
+def _get_mastodon_poll_interval():
+    """Reads MASTODON_POLL_INTERVAL in seconds from env/.env (min 60s)."""
+    raw = _get_env_setting("MASTODON_POLL_INTERVAL", str(DEFAULT_MASTODON_POLL_INTERVAL))
+    try:
+        return max(60, int(raw))
+    except (TypeError, ValueError):
+        return DEFAULT_MASTODON_POLL_INTERVAL
+
+
+def _clean_rss_html(raw_html):
+    """Converts HTML description content from RSS into clean single-line plain text."""
+    if not raw_html:
+        return ""
+    text = html.unescape(raw_html)
+    text = re.sub(r"<(?:br\s*/?|/p|/div|/li)>", " ", text, flags=re.IGNORECASE)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = html.unescape(text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _fetch_rss_items(rss_url, timeout=20):
+    """Fetches and parses RSS 2.0 (or Atom) items from the given feed URL."""
+    req = urllib.request.Request(
+        rss_url,
+        headers={"User-Agent": "HugoDeck-Mastodon-RSS/1.0"}
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        xml_bytes = resp.read()
+
+    root = ET.fromstring(xml_bytes)
+    items = []
+
+    # RSS 2.0: <rss><channel><item>...
+    rss_items = root.findall("./channel/item")
+    if rss_items:
+        for item in rss_items:
+            title = (item.findtext("title") or "").strip()
+            link = (item.findtext("link") or "").strip()
+            guid = (item.findtext("guid") or link).strip()
+            pub_date = (item.findtext("pubDate") or "").strip()
+            description = _clean_rss_html(item.findtext("description") or "")
+            item_id = guid or link
+            if not item_id:
+                continue
+            items.append({
+                "id": item_id,
+                "title": title,
+                "description": description,
+                "link": link or item_id,
+                "pub_date": pub_date
+            })
+        return items
+
+    # Atom fallback: <feed><entry>...
+    atom_ns = "{http://www.w3.org/2005/Atom}"
+    for entry in root.findall(f"./{atom_ns}entry") or root.findall("./entry"):
+        title = (entry.findtext(f"{atom_ns}title") or entry.findtext("title") or "").strip()
+        link = ""
+        for link_el in entry.findall(f"{atom_ns}link") or entry.findall("link"):
+            rel = link_el.attrib.get("rel", "alternate")
+            href = (link_el.attrib.get("href") or "").strip()
+            if href and (rel == "alternate" or not link):
+                link = href
+        guid = (entry.findtext(f"{atom_ns}id") or entry.findtext("id") or link).strip()
+        summary = (
+            entry.findtext(f"{atom_ns}summary")
+            or entry.findtext("summary")
+            or entry.findtext(f"{atom_ns}content")
+            or entry.findtext("content")
+            or ""
+        )
+        pub_date = (entry.findtext(f"{atom_ns}updated") or entry.findtext("updated") or "").strip()
+        item_id = guid or link
+        if not item_id:
+            continue
+        items.append({
+            "id": item_id,
+            "title": title,
+            "description": _clean_rss_html(summary),
+            "link": link or item_id,
+            "pub_date": pub_date
+        })
+    return items
+
+
+MASTODON_STATUS_INTRO = "En esto he estado trabajando hoy"
+
+
+def _format_mastodon_status(link, intro=MASTODON_STATUS_INTRO, max_chars=MASTODON_MAX_STATUS_CHARS):
+    """Formats a toot with a fixed intro message and the article link within Mastodon's limit."""
+    intro = (intro or "").strip()
+    link = (link or "").strip()
+
+    parts = [p for p in (intro, link) if p]
+    status = "\n\n".join(parts)
+    if len(status) <= max_chars:
+        return status
+
+    if link and len(link) < max_chars:
+        avail_intro = max_chars - len(link) - 2
+        if avail_intro > 1:
+            return f"{intro[:avail_intro - 1].rstrip()}…\n\n{link}"
+        return link
+    return status[:max_chars - 1] + "…"
+
+
+def _load_mastodon_state():
+    """Loads persisted Mastodon RSS tracking state."""
+    path = _get_mastodon_state_path()
+    default_state = {
+        "initialized": False,
+        "seen_ids": [],
+        "published": [],
+        "last_check": None
+    }
+    if not os.path.exists(path):
+        return default_state
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            return default_state
+        return {
+            "initialized": bool(data.get("initialized", False)),
+            "seen_ids": list(data.get("seen_ids", [])),
+            "published": list(data.get("published", [])),
+            "last_check": data.get("last_check")
+        }
+    except Exception:
+        return default_state
+
+
+def _save_mastodon_state(state):
+    """Atomically writes Mastodon RSS tracking state to disk."""
+    path = _get_mastodon_state_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    # Keep bounded history while preserving order
+    state["seen_ids"] = state.get("seen_ids", [])[-200:]
+    state["published"] = state.get("published", [])[-50:]
+    tmp_path = f"{path}.tmp"
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        json.dump(state, f, ensure_ascii=False, indent=2)
+    os.replace(tmp_path, path)
+
+
+def _post_to_mastodon(instance, token, status_text, item_id):
+    """Publishes a public status to Mastodon API v1 with an idempotency key."""
+    base_url = instance.rstrip("/")
+    if not base_url.startswith("http://") and not base_url.startswith("https://"):
+        base_url = f"https://{base_url}"
+    api_url = f"{base_url}/api/v1/statuses"
+
+    payload = json.dumps({
+        "status": status_text,
+        "visibility": "public"
+    }).encode("utf-8")
+    idem_key = hashlib.sha256(item_id.encode("utf-8")).hexdigest()
+
+    req = urllib.request.Request(
+        api_url,
+        data=payload,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "User-Agent": "HugoDeck-Mastodon-RSS/1.0",
+            "Idempotency-Key": idem_key
+        },
+        method="POST"
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def check_rss_and_publish_mastodon():
+    """Checks the configured RSS feed and publishes any new posts to Mastodon."""
+    with mastodon_lock:
+        rss_url = _get_env_setting("MASTODON_RSS_URL", DEFAULT_MASTODON_RSS_URL)
+        instance = _get_env_setting("MASTODON_INSTANCE", DEFAULT_MASTODON_INSTANCE)
+        token = _get_env_setting("MASTODON_ACCESS_TOKEN", "")
+        now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+        try:
+            items = _fetch_rss_items(rss_url)
+        except Exception as e:
+            add_log(f"⚠️ Mastodon RSS: error al leer {rss_url}: {e}")
+            return {"status": "error", "message": f"Error al leer el feed RSS: {e}"}
+
+        if not items:
+            add_log(f"⚠️ Mastodon RSS: el feed {rss_url} no devolvió artículos.")
+            return {"status": "warning", "message": "Feed RSS vacío"}
+
+        state = _load_mastodon_state()
+
+        # First run: seed existing feed entries so historical posts are not re-published
+        if not state["initialized"]:
+            state["initialized"] = True
+            state["seen_ids"] = [item["id"] for item in reversed(items)]
+            state["last_check"] = now_iso
+            _save_mastodon_state(state)
+            add_log(f"🐘 Mastodon RSS inicializado con {len(items)} artículos existentes (sin republicar).")
+            if not token:
+                add_log("ℹ️ Mastodon: añade MASTODON_ACCESS_TOKEN en .env para activar la publicación automática.")
+            return {
+                "status": "initialized",
+                "seeded_count": len(items),
+                "published_count": 0
+            }
+
+        seen_set = set(state["seen_ids"])
+        new_items = [item for item in items if item["id"] not in seen_set]
+
+        if not new_items:
+            state["last_check"] = now_iso
+            _save_mastodon_state(state)
+            return {
+                "status": "ok",
+                "new_count": 0,
+                "published_count": 0
+            }
+
+        if not token:
+            add_log(
+                f"⚠️ Mastodon: detectados {len(new_items)} artículo(s) nuevo(s) en el RSS, "
+                "pero falta MASTODON_ACCESS_TOKEN en .env."
+            )
+            state["last_check"] = now_iso
+            _save_mastodon_state(state)
+            return {
+                "status": "warning",
+                "message": "Falta MASTODON_ACCESS_TOKEN en .env",
+                "pending_count": len(new_items),
+                "published_count": 0
+            }
+
+        published_results = []
+        errors = []
+        # Publish oldest unseen item first
+        for item in reversed(new_items):
+            status_text = _format_mastodon_status(item["link"])
+            try:
+                res_data = _post_to_mastodon(instance, token, status_text, item["id"])
+                toot_url = res_data.get("url") or ""
+                state["seen_ids"].append(item["id"])
+                state["published"].append({
+                    "id": item["id"],
+                    "title": item["title"],
+                    "link": item["link"],
+                    "toot_url": toot_url,
+                    "published_at": now_iso
+                })
+                state["last_check"] = now_iso
+                _save_mastodon_state(state)
+                published_results.append({
+                    "title": item["title"],
+                    "link": item["link"],
+                    "toot_url": toot_url
+                })
+                add_log(f"🐘 Publicado en Mastodon: {item['title']} → {toot_url or item['link']}")
+            except urllib.error.HTTPError as e:
+                err_body = ""
+                try:
+                    err_body = e.read().decode("utf-8", errors="replace").strip()
+                except Exception:
+                    pass
+                err_msg = f"HTTP {e.code}: {err_body or e.reason}"
+                errors.append(f"{item['title']}: {err_msg}")
+                add_log(f"❌ Error al publicar en Mastodon ({item['title']}): {err_msg}")
+            except Exception as e:
+                errors.append(f"{item['title']}: {e}")
+                add_log(f"❌ Error al publicar en Mastodon ({item['title']}): {e}")
+
+        state["last_check"] = now_iso
+        _save_mastodon_state(state)
+
+        return {
+            "status": "error" if errors and not published_results else "ok",
+            "new_count": len(new_items),
+            "published_count": len(published_results),
+            "published": published_results,
+            "errors": errors
+        }
+
+
+def mastodon_rss_checker():
+    """Background loop that checks the RSS feed at the configured interval."""
+    time.sleep(5)
+    while True:
+        try:
+            check_rss_and_publish_mastodon()
+        except Exception as e:
+            add_log(f"❌ Excepción inesperada en el monitor RSS de Mastodon: {e}")
+        interval = _get_mastodon_poll_interval()
+        time.sleep(interval)
+
+
+@app.route("/api/mastodon/status", methods=["GET"])
+def mastodon_status():
+    update_activity()
+    state = _load_mastodon_state()
+    return jsonify({
+        "token_configured": bool(_get_env_setting("MASTODON_ACCESS_TOKEN", "")),
+        "instance": _get_env_setting("MASTODON_INSTANCE", DEFAULT_MASTODON_INSTANCE),
+        "rss_url": _get_env_setting("MASTODON_RSS_URL", DEFAULT_MASTODON_RSS_URL),
+        "poll_interval_seconds": _get_mastodon_poll_interval(),
+        "initialized": state["initialized"],
+        "seen_count": len(state["seen_ids"]),
+        "last_check": state["last_check"],
+        "recent_published": state["published"][-5:]
+    })
+
+
+@app.route("/api/mastodon/check", methods=["POST"])
+def mastodon_manual_check():
+    update_activity()
+    result = check_rss_and_publish_mastodon()
+    return jsonify(result)
+
+
 if __name__ == "__main__":
     # Start background inactivity checker
     threading.Thread(target=inactivity_checker, daemon=True).start()
+    # Start background Mastodon RSS auto-publisher
+    threading.Thread(target=mastodon_rss_checker, daemon=True).start()
     
     # Automatically start Hugo on startup if repo exists
     if os.path.exists(os.path.join(REPO_DIR, "config.toml")) or os.path.exists(os.path.join(REPO_DIR, "hugo.toml")) or os.path.exists(os.path.join(REPO_DIR, "config.yaml")):

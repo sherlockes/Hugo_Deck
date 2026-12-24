@@ -22,5 +22,7 @@ RUN curl -L -o /tmp/hugo.tar.gz \
 # Directorio de trabajo dentro del contenedor
 WORKDIR /site
 
+COPY fonts /site/fonts
+
 # Ejecutaremos la app web de Flask para control y vista previa al arrancar
 ENTRYPOINT ["python3", "/site/app.py"]

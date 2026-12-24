@@ -14,8 +14,10 @@ services:
       - ./restart.sh:/site/restart.sh
       - ./app.py:/site/app.py
       - ./templates:/site/templates
+      - ./fonts:/site/fonts
       - ./.env:/site/.env
       - ./new_template.md:/site/new_template.md
+      - ./data:/site/data
     restart: unless-stopped
     networks:
       - proxy
